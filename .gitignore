@@ -1,0 +1,16 @@
+# Build outputs
+build/
+dist/
+installer_out/
+*.spec
+__pycache__/
+*.pyc
+
+# Local generated outputs / customer data (never commit)
+outputs/
+tests/
+*.xls
+*.xlsx
+*.xlsm
+*.pdf
+*.html
