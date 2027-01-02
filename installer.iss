@@ -2,7 +2,7 @@
 ; Built by Abhishek Shevante(AK-47)
 
 #define MyAppName "Daily Deposit Formatter"
-#define MyAppVersion "1.0"
+#define MyAppVersion "2.0"
 #define MyAppPublisher "Abhishek Shevante(AK-47)"
 #define MyAppExeName "DailyDepositFormatter.exe"
 
@@ -23,12 +23,12 @@ OutputBaseFilename=DailyDepositFormatter_Setup_v{#MyAppVersion}
 SetupIconFile=app.ico
 UninstallDisplayIcon={app}\{#MyAppExeName}
 UninstallDisplayName={#MyAppName} v{#MyAppVersion}
-VersionInfoVersion=1.0.0.0
+VersionInfoVersion=2.0.0.0
 VersionInfoCompany={#MyAppPublisher}
 VersionInfoDescription={#MyAppName} Installer
 VersionInfoCopyright=Built by {#MyAppPublisher}
 VersionInfoProductName={#MyAppName}
-VersionInfoProductVersion=1.0.0.0
+VersionInfoProductVersion=2.0.0.0
 Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
