@@ -14,3 +14,4 @@ tests/
 *.xlsm
 *.pdf
 *.html
+!guides/*.html
