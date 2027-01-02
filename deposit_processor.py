@@ -169,6 +169,16 @@ class CollectionRecord:
     member_name: str = ""
 
 
+def _date_sort_key(date_str: str) -> tuple[int, str]:
+    s = _clean_text(date_str)
+    for fmt in ("%d %b %Y", "%d-%b-%y", "%d-%b-%Y", "%d %B %Y", "%d/%m/%Y", "%d-%m-%Y", "%Y-%m-%d"):
+        try:
+            return (0, datetime.strptime(s, fmt).strftime("%Y%m%d"))
+        except ValueError:
+            continue
+    return (1, s.lower())
+
+
 @dataclass
 class ParsedReport:
     source_path: str
@@ -182,6 +192,22 @@ class ParsedReport:
     @property
     def co_names(self) -> list[str]:
         return sorted({r.co_name for r in self.records if r.co_name})
+
+    @property
+    def recovery_dates(self) -> list[str]:
+        return sorted({r.recovery_date for r in self.records if r.recovery_date}, key=_date_sort_key)
+
+    def filter_by_date(self, date_str: str) -> "ParsedReport":
+        recs = [r for r in self.records if r.recovery_date == date_str]
+        return ParsedReport(
+            source_path=self.source_path,
+            branch_name=self.branch_name,
+            edc=self.edc,
+            from_date=date_str,
+            to_date=date_str,
+            source_format=self.source_format,
+            records=recs,
+        )
 
     @property
     def cash_records(self) -> list[CollectionRecord]:
@@ -464,8 +490,10 @@ class DepositOptions:
     bank_label: str = ""
     yesterday_cash: float = 0.0
     yesterday_receipts: str = ""
-    # Mapping: column label (CO name or "Yesterday") -> {denom: note_count}
+    # Mapping: column key (CO name / custom staff key / "Yesterday") -> {denom: note_count}
     denominations: dict[str, dict[int, int]] = field(default_factory=dict)
+    # Optional custom staff column plan: list of (display_label, key_name, expected_cash)
+    staff_columns: Optional[list[tuple[str, str, float]]] = None
     filename: Optional[str] = None
 
 
@@ -531,11 +559,14 @@ def generate_deposit_excel(report: ParsedReport, options: DepositOptions) -> dic
     ws.title = "Sheet1"
     ws.views.sheetView[0].showGridLines = True
 
-    # Dynamic blocks: every CO in the raw file + Yesterday + TOTAL
-    co_blocks = [(short_co_label(co), co, report.co_cash_total(co)) for co in report.co_names]
+    # Dynamic blocks: custom staff columns from Settings (if supplied), else raw COs + Yesterday + TOTAL
+    if options.staff_columns is not None:
+        co_blocks = list(options.staff_columns)
+    else:
+        co_blocks = [(short_co_label(co), co, report.co_cash_total(co)) for co in report.co_names]
     all_blocks: list[tuple[str, str, float, PatternFill]] = []
     for idx, (label, full_name, expected) in enumerate(co_blocks):
-        # Last CO uses yellow highlight, earlier COs use blue — mirrors reference B9/F9/J9 blue & N9/R9 yellow
+        # Last staff block uses yellow highlight, earlier blocks use blue — mirrors reference
         fill = _FILL_YELLOW if idx == len(co_blocks) - 1 else _FILL_BLUE
         all_blocks.append((label, full_name, expected, fill))
     all_blocks.append(("Yesterday", "Yesterday", round(max(0.0, options.yesterday_cash), 2), _FILL_YELLOW))
