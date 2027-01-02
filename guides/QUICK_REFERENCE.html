@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Daily Deposit Formatter v2.0 — Visual Quick Reference</title>
+<style>
+  @page { size: A4 portrait; margin: 10mm; }
+  * { box-sizing: border-box; }
+  body { font-family: "Segoe UI", Arial, sans-serif; color: #0F172A; background: #F1F5F9; margin: 0; padding: 16px; }
+  .bar { max-width: 980px; margin: 0 auto 12px auto; background: #0F172A; color: #FFF; padding: 10px 16px; border-radius: 8px;
+         display: flex; justify-content: space-between; align-items: center; }
+  .bar button { background: #10B981; color: #FFF; border: none; padding: 7px 16px; border-radius: 5px; font-weight: bold; cursor: pointer; }
+  .card { max-width: 980px; margin: 0 auto 14px auto; background: #FFFFFF; border: 1px solid #CBD5E1; border-radius: 10px; padding: 14px 18px; }
+  h1 { margin: 0 0 4px 0; font-size: 20px; }
+  h2 { margin: 14px 0 8px 0; font-size: 15px; color: #0F172A; border-bottom: 2px solid #10B981; padding-bottom: 3px; }
+  .sub { color: #475569; font-size: 12px; margin-bottom: 8px; }
+  img { width: 100%; height: auto; border-radius: 8px; display: block; margin: 8px 0; }
+  ol, ul { font-size: 13px; line-height: 1.55; margin: 6px 0 6px 20px; }
+  code { background: #E2E8F0; padding: 1px 5px; border-radius: 4px; font-size: 12px; }
+  @media print {
+    body { background: #FFF; padding: 0; }
+    .bar { display: none; }
+    .card { border: none; padding: 0; max-width: none; }
+  }
+</style>
+</head>
+<body>
+<div class="bar">
+  <span><b>Daily Deposit &amp; Phone Pay Formatter v2.0</b> — Printable Visual Quick Reference</span>
+  <button onclick="window.print()">Print / Save as PDF</button>
+</div>
+<div class="card">
+  <h1>Daily Deposit &amp; Phone Pay Formatter v2.0</h1>
+  <div class="sub">Visual Quick Reference &nbsp;•&nbsp; Built by <b>Abhishek Shevante(AK-47)</b></div>
+  <h2>1. Workflow Overview</h2>
+  <img src="WORKFLOW_DIAGRAM.svg" alt="Workflow Diagram">
+  <h2>2. Dashboard Tour</h2>
+  <img src="APP_LAYOUT_VISUAL.svg" alt="App Layout Visual">
+  <h2>3. Quick Daily Steps</h2>
+  <ol>
+    <li>Open <b>Daily Deposit Formatter</b> from Desktop or Start Menu — it auto-loads the newest <code>YYYYMMDD_CollectionReport</code> file from your Downloads folder.</li>
+    <li>If multiple dates exist, pick the date from the <b>Date:</b> dropdown.</li>
+    <li>If you have yesterday's cash in hand, enter <b>Yesterday Cash</b> and <b>Yesterday Rcpt</b> inside the <b>Cash / Bank Deposit</b> card (Phone Pay stays untouched).</li>
+    <li>Click <b>Copy</b> next to Cash / Bank Deposit or Phone Pay to paste cleanly (no brackets, no <code>RUPEES</code>, no <code>$</code>).</li>
+    <li><i>Optional:</i> Enter note counts (<code>500 → 1</code>) using <code>Enter</code> / arrow keys until reconciliation reads <b>BALANCED ✓</b>.</li>
+    <li>Click <b>Open Excel (Temp)</b> (or <b>Save Excel As...</b>) and press <code>Ctrl + P</code> to print on 1 A4 Landscape page.</li>
+    <li>Click <b>⚙ Settings</b> anytime to <b>Add</b>, <b>Rename</b>, <b>Remove</b>, or <b>Reorder</b> staff columns.</li>
+  </ol>
+  <h2>4. Exported Excel Sheet Format</h2>
+  <img src="EXCEL_OUTPUT_VISUAL.svg" alt="Excel Output Visual">
+</div>
+</body>
+</html>
