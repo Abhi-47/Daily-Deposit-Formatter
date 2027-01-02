@@ -6,6 +6,7 @@ Built by Abhishek Shevante(AK-47).
 from __future__ import annotations
 
 import ctypes
+import json
 import os
 import re
 import shutil
@@ -16,7 +17,7 @@ import time
 import tkinter as tk
 from datetime import datetime
 from pathlib import Path
-from tkinter import filedialog, messagebox, ttk
+from tkinter import filedialog, messagebox, simpledialog, ttk
 from typing import Optional
 
 from deposit_processor import (
@@ -32,8 +33,34 @@ from deposit_processor import (
 
 
 APP_TITLE = "Daily Deposit & Phone Pay Formatter"
-APP_VERSION = "1.0"
+APP_VERSION = "2.0"
 BUILDER_NAME = "Abhishek Shevante(AK-47)"
+
+
+def _config_path() -> Path:
+    appdata = os.environ.get("APPDATA")
+    folder = (Path(appdata) / "DailyDepositFormatter") if appdata else (Path.home() / ".daily_deposit_formatter")
+    folder.mkdir(parents=True, exist_ok=True)
+    return folder / "config.json"
+
+
+def _load_config() -> dict:
+    try:
+        p = _config_path()
+        if p.is_file():
+            data = json.loads(p.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                return data
+    except Exception:
+        pass
+    return {}
+
+
+def _save_config(cfg: dict) -> None:
+    try:
+        _config_path().write_text(json.dumps(cfg, indent=2), encoding="utf-8")
+    except Exception:
+        pass
 
 # Modern Flux / Fluent Color Palette
 C_BG = "#F1F5F9"           # Cool slate canvas
@@ -197,6 +224,226 @@ def _make_button(
     return btn
 
 
+class StaffSettingsDialog(tk.Toplevel):
+    """Modern modal dialog to Add, Rename, Remove, Reorder, or Reset staff denomination columns."""
+
+    def __init__(self, parent: "DailyDepositApp") -> None:
+        super().__init__(parent)
+        self.app = parent
+        self.title("Settings — Manage Staff & Defaults")
+        self.geometry("620x460")
+        self.minsize(540, 400)
+        self.configure(bg=C_BG)
+        self.transient(parent)
+        self.grab_set()
+
+        # Working copies (commit only on Save & Apply)
+        self.aliases: dict[str, str] = dict(parent.cfg.get("staff_aliases", {}))
+        self.hidden: list[str] = list(parent.cfg.get("hidden_staff", []))
+        self.custom: list[dict[str, str]] = [dict(x) for x in parent.cfg.get("custom_staff", [])]
+        self.order: list[str] = list(parent.cfg.get("staff_order", []))
+        self.default_bank_var = tk.StringVar(value=parent.cfg.get("default_bank", parent.bank_var.get()))
+
+        self._rows: list[tuple[str, str, str, float]] = []  # (key, display, source, expected)
+        self._build_ui()
+        self._refresh_list()
+        self._center_over_parent()
+
+    def _center_over_parent(self) -> None:
+        self.update_idletasks()
+        pw, ph = self.app.winfo_width(), self.app.winfo_height()
+        px, py = self.app.winfo_rootx(), self.app.winfo_rooty()
+        w, h = self.winfo_width(), self.winfo_height()
+        self.geometry(f"{w}x{h}+{max(0, px + (pw - w) // 2)}+{max(0, py + (ph - h) // 2)}")
+
+    def _build_ui(self) -> None:
+        hdr = tk.Frame(self, bg=C_HEADER, padx=14, pady=9)
+        hdr.pack(fill="x")
+        tk.Label(hdr, text="⚙  Staff & Default Settings", bg=C_HEADER, fg="#FFFFFF", font=("Segoe UI", 12, "bold")).pack(anchor="w")
+        tk.Label(
+            hdr,
+            text="Add, rename, remove, or reorder columns shown in Cash Denomination Tally & Excel",
+            bg=C_HEADER,
+            fg=C_HEADER_SUB,
+            font=("Segoe UI", 8),
+        ).pack(anchor="w")
+        tk.Frame(self, bg=C_ACCENT, height=2).pack(fill="x")
+
+        # Bottom Save / Cancel pinned first
+        foot = tk.Frame(self, bg=C_SURFACE, padx=14, pady=8, highlightbackground=C_BORDER, highlightthickness=1)
+        foot.pack(fill="x", side="bottom")
+        _make_button(foot, "Cancel", self.destroy, bg="#F1F5F9", fg=C_TEXT, hover="#E2E8F0", padx=14, pady=5).pack(side="right", padx=(6, 0))
+        _make_button(foot, "Save & Apply", self._save_and_close, bg=C_PRIMARY, hover=C_PRIMARY_H, padx=16, pady=5).pack(side="right")
+        _make_button(foot, "Reset to Raw COs", self._reset_defaults, bg="#FEF3C7", fg="#92400E", hover="#FDE68A", padx=12, pady=5).pack(side="left")
+
+        body = tk.Frame(self, bg=C_BG, padx=12, pady=10)
+        body.pack(fill="both", expand=True)
+
+        # Default Bank strip
+        bank_card = _make_card(body, pad=(10, 6))
+        bank_card.pack(fill="x", pady=(0, 8))
+        bf = bank_card.body
+        tk.Label(bf, text="Default Bank Name:", bg=C_SURFACE, fg=C_MUTED, font=("Segoe UI", 8, "bold")).pack(side="left", padx=(0, 8))
+        tk.Entry(bf, textvariable=self.default_bank_var, bg="#F8FAFC", fg=C_TEXT, relief="solid", bd=1, font=("Segoe UI", 9)).pack(
+            side="left", fill="x", expand=True, ipady=2
+        )
+
+        # Staff list card
+        card = _make_card(body, pad=(10, 8))
+        card.pack(fill="both", expand=True)
+        cb = card.body
+
+        btn_col = tk.Frame(cb, bg=C_SURFACE)
+        btn_col.pack(side="right", fill="y", padx=(8, 0))
+        _make_button(btn_col, "+ Add Staff", self._add_staff, bg=C_BLUE, hover=C_BLUE_H, padx=12, pady=5).pack(fill="x", pady=(0, 6))
+        _make_button(btn_col, "Rename", self._rename_staff, bg="#0F172A", hover="#334155", padx=12, pady=5).pack(fill="x", pady=(0, 6))
+        _make_button(btn_col, "Remove", self._remove_staff, bg="#FEE2E2", fg="#991B1B", hover="#FECACA", padx=12, pady=5).pack(fill="x", pady=(0, 12))
+        _make_button(btn_col, "▲ Move Up", lambda: self._move(-1), bg="#E2E8F0", fg=C_TEXT, hover="#CBD5E1", padx=10, pady=4).pack(fill="x", pady=(0, 5))
+        _make_button(btn_col, "▼ Move Down", lambda: self._move(1), bg="#E2E8F0", fg=C_TEXT, hover="#CBD5E1", padx=10, pady=4).pack(fill="x")
+
+        tw = tk.Frame(cb, bg=C_BORDER_LIGHT, bd=1, relief="solid")
+        tw.pack(side="left", fill="both", expand=True)
+        self.tree = ttk.Treeview(tw, columns=("pos", "name", "source", "exp"), show="headings", selectmode="browse")
+        self.tree.heading("pos", text="#")
+        self.tree.heading("name", text="Display Name")
+        self.tree.heading("source", text="Source")
+        self.tree.heading("exp", text="Expected Cash")
+        self.tree.column("pos", width=36, anchor="center", stretch=False)
+        self.tree.column("name", width=180, anchor="w", stretch=True)
+        self.tree.column("source", width=120, anchor="center", stretch=False)
+        self.tree.column("exp", width=95, anchor="e", stretch=False)
+        vsb = ttk.Scrollbar(tw, orient="vertical", command=self.tree.yview)
+        self.tree.configure(yscrollcommand=vsb.set)
+        self.tree.pack(side="left", fill="both", expand=True)
+        vsb.pack(side="right", fill="y")
+        self.tree.bind("<Double-1>", lambda _e: self._rename_staff())
+
+    def _compute_rows(self) -> list[tuple[str, str, str, float]]:
+        raw_cos = self.app.report.co_names if self.app.report else []
+        available: dict[str, tuple[str, str, float]] = {}
+
+        for co in raw_cos:
+            if co in self.hidden:
+                continue
+            disp = self.aliases.get(co) or short_co_label(co)
+            exp = self.app.report.co_cash_total(co) if self.app.report else 0.0
+            available[co] = (disp, "Raw CO", exp)
+
+        for item in self.custom:
+            key = item["key"]
+            disp = self.aliases.get(key) or item["name"]
+            available[key] = (disp, "Custom", 0.0)
+
+        ordered: list[tuple[str, str, str, float]] = []
+        seen: set[str] = set()
+        for k in self.order:
+            if k in available and k not in seen:
+                d, s, e = available[k]
+                ordered.append((k, d, s, e))
+                seen.add(k)
+        for k, (d, s, e) in available.items():
+            if k not in seen:
+                ordered.append((k, d, s, e))
+        return ordered
+
+    def _refresh_list(self, select_key: Optional[str] = None) -> None:
+        self._rows = self._compute_rows()
+        self.tree.delete(*self.tree.get_children())
+        for idx, (k, disp, src, exp) in enumerate(self._rows, start=1):
+            self.tree.insert("", "end", iid=k, values=(idx, disp, src, _fmt_money(exp)))
+        if select_key and select_key in self.tree.get_children():
+            self.tree.selection_set(select_key)
+        elif self._rows:
+            self.tree.selection_set(self._rows[0][0])
+
+    def _selected_key(self) -> Optional[str]:
+        sel = self.tree.selection()
+        return sel[0] if sel else None
+
+    def _add_staff(self) -> None:
+        name = simpledialog.askstring("Add Staff", "Enter new staff column name (e.g. Abhishek):", parent=self)
+        if not name or not name.strip():
+            return
+        clean = name.strip()
+        key = f"CUSTOM:{clean.upper()}"
+        # Ensure uniqueness
+        n = 2
+        existing = {x["key"] for x in self.custom}
+        while key in existing:
+            key = f"CUSTOM:{clean.upper()}_{n}"
+            n += 1
+        self.custom.append({"key": key, "name": clean})
+        self.order = [r[0] for r in self._rows] + [key]
+        self._refresh_list(select_key=key)
+
+    def _rename_staff(self) -> None:
+        key = self._selected_key()
+        if not key:
+            messagebox.showinfo("Settings", "Select a staff row to rename.", parent=self)
+            return
+        cur_name = next((r[1] for r in self._rows if r[0] == key), "")
+        new_name = simpledialog.askstring("Rename Staff", "Enter new display name:", initialvalue=cur_name, parent=self)
+        if not new_name or not new_name.strip():
+            return
+        clean = new_name.strip()
+        self.aliases[key] = clean
+        for item in self.custom:
+            if item["key"] == key:
+                item["name"] = clean
+        self._refresh_list(select_key=key)
+
+    def _remove_staff(self) -> None:
+        key = self._selected_key()
+        if not key:
+            messagebox.showinfo("Settings", "Select a staff row to remove.", parent=self)
+            return
+        if key.startswith("CUSTOM:"):
+            self.custom = [x for x in self.custom if x["key"] != key]
+            self.aliases.pop(key, None)
+        else:
+            if key not in self.hidden:
+                self.hidden.append(key)
+        self.order = [r[0] for r in self._rows if r[0] != key]
+        self._refresh_list()
+
+    def _move(self, delta: int) -> None:
+        key = self._selected_key()
+        if not key:
+            return
+        keys = [r[0] for r in self._rows]
+        idx = keys.index(key)
+        new_idx = idx + delta
+        if 0 <= new_idx < len(keys):
+            keys[idx], keys[new_idx] = keys[new_idx], keys[idx]
+            self.order = keys
+            self._refresh_list(select_key=key)
+
+    def _reset_defaults(self) -> None:
+        if not messagebox.askyesno("Reset Staff", "Restore all raw CO columns and clear custom names/order?", parent=self):
+            return
+        self.aliases.clear()
+        self.hidden.clear()
+        self.custom.clear()
+        self.order.clear()
+        self._refresh_list()
+
+    def _save_and_close(self) -> None:
+        final_order = [r[0] for r in self._compute_rows()]
+        self.app.cfg["staff_aliases"] = self.aliases
+        self.app.cfg["hidden_staff"] = self.hidden
+        self.app.cfg["custom_staff"] = self.custom
+        self.app.cfg["staff_order"] = final_order
+        b = self.default_bank_var.get().strip()
+        if b:
+            self.app.cfg["default_bank"] = b
+            self.app.bank_var.set(b)
+        _save_config(self.app.cfg)
+        self.app._build_denom_grid()
+        self.app._refresh_narrations()
+        self.app.status_var.set(f"✓ Saved staff settings ({len(final_order)} column(s)).")
+        self.destroy()
+
+
 class DailyDepositApp(tk.Tk):
     def __init__(self, initial_file: Optional[str] = None) -> None:
         super().__init__()
@@ -206,6 +453,8 @@ class DailyDepositApp(tk.Tk):
         self.configure(bg=C_BG)
 
         _cleanup_old_temp_dirs()
+        self.cfg = _load_config()
+        self.raw_report: Optional[ParsedReport] = None
         self.report: Optional[ParsedReport] = None
         self.last_output_path: Optional[str] = None
 
@@ -233,6 +482,7 @@ class DailyDepositApp(tk.Tk):
 
     def _build_vars(self) -> None:
         self.raw_path_var = tk.StringVar()
+        self.date_filter_var = tk.StringVar(value="All Dates")
         self.bank_var = tk.StringVar(value="MGB BEED")
         self.yesterday_cash_var = tk.StringVar(value="0")
         self.yesterday_rcpt_var = tk.StringVar(value="")
@@ -261,8 +511,8 @@ class DailyDepositApp(tk.Tk):
         self.yesterday_rcpt_var.trace_add("write", lambda *_: self._refresh_narrations())
 
     def _build_ui(self) -> None:
-        # ---- 1) Modern Dark Header + Emerald Accent Strip ----
-        header = tk.Frame(self, bg=C_HEADER, padx=18, pady=10)
+        # ---- 1) Modern Dark Header + Emerald Accent Strip (compact!) ----
+        header = tk.Frame(self, bg=C_HEADER, padx=16, pady=6)
         header.pack(fill="x", side="top")
 
         h_left = tk.Frame(header, bg=C_HEADER)
@@ -272,34 +522,45 @@ class DailyDepositApp(tk.Tk):
             text=APP_TITLE,
             bg=C_HEADER,
             fg="#FFFFFF",
-            font=("Segoe UI", 15, "bold"),
+            font=("Segoe UI", 13, "bold"),
         ).pack(anchor="w")
         tk.Label(
             h_left,
             text="Automated Bank Deposit & Phone Pay narrations with live CO cash denomination reconciliation",
             bg=C_HEADER,
             fg=C_HEADER_SUB,
-            font=("Segoe UI", 8),
+            font=("Segoe UI", 7),
         ).pack(anchor="w")
 
         h_right = tk.Frame(header, bg=C_HEADER)
         h_right.pack(side="right", anchor="center")
+        _make_button(
+            h_right,
+            "⚙  Settings",
+            self._open_settings,
+            bg="#1E293B",
+            fg="#FFFFFF",
+            hover="#334155",
+            font=("Segoe UI", 8, "bold"),
+            padx=10,
+            pady=4,
+        ).pack(side="left", padx=(0, 8))
         tk.Label(
             h_right,
             text=f"  {BUILDER_NAME}  ",
             bg="#1E293B",
             fg="#34D399",
-            font=("Segoe UI", 9, "bold"),
+            font=("Segoe UI", 8, "bold"),
             padx=8,
-            pady=4,
+            pady=3,
             highlightbackground="#334155",
             highlightthickness=1,
-        ).pack(anchor="e")
+        ).pack(side="left")
 
-        tk.Frame(self, bg=C_ACCENT, height=3).pack(fill="x", side="top")
+        tk.Frame(self, bg=C_ACCENT, height=2).pack(fill="x", side="top")
 
         # ---- 2) Pinned Bottom Status Bar + Action Bar (NEVER cut off!) ----
-        status_bar = tk.Frame(self, bg="#E2E8F0", padx=16, pady=4)
+        status_bar = tk.Frame(self, bg="#E2E8F0", padx=14, pady=3)
         status_bar.pack(fill="x", side="bottom")
         tk.Label(
             status_bar,
@@ -319,7 +580,7 @@ class DailyDepositApp(tk.Tk):
 
         action_border = tk.Frame(self, bg=C_BORDER, height=1)
         action_border.pack(fill="x", side="bottom")
-        action_bar = tk.Frame(self, bg=C_SURFACE, padx=16, pady=8)
+        action_bar = tk.Frame(self, bg=C_SURFACE, padx=14, pady=5)
         action_bar.pack(fill="x", side="bottom")
 
         _make_button(
@@ -328,9 +589,9 @@ class DailyDepositApp(tk.Tk):
             self._run_open_temp,
             bg=C_PRIMARY,
             hover=C_PRIMARY_H,
-            font=("Segoe UI", 10, "bold"),
-            padx=16,
-            pady=6,
+            font=("Segoe UI", 9, "bold"),
+            padx=14,
+            pady=5,
         ).pack(side="left", padx=(0, 8))
 
         _make_button(
@@ -340,8 +601,8 @@ class DailyDepositApp(tk.Tk):
             bg=C_BLUE,
             hover=C_BLUE_H,
             font=("Segoe UI", 9, "bold"),
-            padx=14,
-            pady=6,
+            padx=12,
+            pady=5,
         ).pack(side="left", padx=(0, 8))
 
         _make_button(
@@ -351,9 +612,9 @@ class DailyDepositApp(tk.Tk):
             bg="#F1F5F9",
             fg=C_TEXT,
             hover="#E2E8F0",
-            font=("Segoe UI", 9),
-            padx=12,
-            pady=6,
+            font=("Segoe UI", 8, "bold"),
+            padx=10,
+            pady=5,
         ).pack(side="left", padx=(0, 6))
 
         _make_button(
@@ -363,9 +624,9 @@ class DailyDepositApp(tk.Tk):
             bg="#F1F5F9",
             fg=C_TEXT,
             hover="#E2E8F0",
-            font=("Segoe UI", 9),
-            padx=12,
-            pady=6,
+            font=("Segoe UI", 8, "bold"),
+            padx=10,
+            pady=5,
         ).pack(side="left", padx=(0, 6))
 
         _make_button(
@@ -375,36 +636,41 @@ class DailyDepositApp(tk.Tk):
             bg="#FEE2E2",
             fg="#991B1B",
             hover="#FECACA",
-            font=("Segoe UI", 9, "bold"),
-            padx=12,
-            pady=6,
+            font=("Segoe UI", 8, "bold"),
+            padx=10,
+            pady=5,
         ).pack(side="right")
 
-        # ---- 3) Fluid Main Workspace ----
-        main = tk.Frame(self, bg=C_BG, padx=14, pady=10)
+        # ---- 3) Fluid Main Workspace (tighter vertical rhythm so ALL 13 rows fit!) ----
+        main = tk.Frame(self, bg=C_BG, padx=12, pady=6)
         main.pack(fill="both", expand=True)
 
-        # Row A: Compact Raw File Picker Card
-        file_card = _make_card(main, pad=(10, 7))
-        file_card.pack(fill="x", pady=(0, 8))
+        # Row A: Compact Raw File Picker + Date Filter Card
+        file_card = _make_card(main, pad=(10, 5))
+        file_card.pack(fill="x", pady=(0, 5))
         fb = file_card.body
-        tk.Label(fb, text="RAW REPORT", bg=C_SURFACE, fg=C_MUTED, font=("Segoe UI", 8, "bold")).pack(side="left", padx=(0, 8))
-        path_entry = tk.Entry(
+        tk.Label(fb, text="RAW REPORT", bg=C_SURFACE, fg=C_MUTED, font=("Segoe UI", 8, "bold")).pack(side="left", padx=(0, 6))
+        tk.Entry(
             fb,
             textvariable=self.raw_path_var,
             bg="#F8FAFC",
             fg=C_TEXT,
             relief="solid",
             bd=1,
-            font=("Segoe UI", 9),
-        )
-        path_entry.pack(side="left", fill="x", expand=True, padx=(0, 8), ipady=3)
-        _make_button(fb, "Auto-Latest", lambda: self._auto_detect_latest(silent=False), bg="#0F172A", hover="#334155", padx=12, pady=4).pack(side="left", padx=(0, 6))
-        _make_button(fb, "Browse File...", self._browse_raw_file, bg=C_BLUE, hover=C_BLUE_H, padx=12, pady=4).pack(side="left")
+            font=("Segoe UI", 8),
+        ).pack(side="left", fill="x", expand=True, padx=(0, 8), ipady=2)
 
-        # Row B: 4 Equal-Width KPI Metric Tiles
+        tk.Label(fb, text="Date:", bg=C_SURFACE, fg=C_MUTED, font=("Segoe UI", 8, "bold")).pack(side="left", padx=(0, 4))
+        self.date_combo = ttk.Combobox(fb, textvariable=self.date_filter_var, values=["All Dates"], width=14, state="readonly")
+        self.date_combo.pack(side="left", padx=(0, 8))
+        self.date_combo.bind("<<ComboboxSelected>>", lambda _e: self._on_date_filter_changed())
+
+        _make_button(fb, "Auto-Latest", lambda: self._auto_detect_latest(silent=False), bg="#0F172A", hover="#334155", font=("Segoe UI", 8, "bold"), padx=10, pady=3).pack(side="left", padx=(0, 6))
+        _make_button(fb, "Browse File...", self._browse_raw_file, bg=C_BLUE, hover=C_BLUE_H, font=("Segoe UI", 8, "bold"), padx=10, pady=3).pack(side="left")
+
+        # Row B: 4 Compact Equal-Width KPI Metric Tiles
         kpi_row = tk.Frame(main, bg=C_BG)
-        kpi_row.pack(fill="x", pady=(0, 8))
+        kpi_row.pack(fill="x", pady=(0, 5))
         for i in range(4):
             kpi_row.columnconfigure(i, weight=1, uniform="kpi")
 
@@ -415,114 +681,124 @@ class DailyDepositApp(tk.Tk):
             ("PHONE PAY COLLECTION", self.kpi_phone_var, self.kpi_phone_sub, "#8B5CF6"),
         ]
         for idx, (title, val_var, sub_var, accent) in enumerate(kpis):
-            pad_r = 6 if idx < 3 else 0
             wrap = tk.Frame(kpi_row, bg=C_BORDER, highlightthickness=0)
-            wrap.grid(row=0, column=idx, sticky="nsew", padx=(0, pad_r))
+            wrap.grid(row=0, column=idx, sticky="nsew", padx=(0, 5 if idx < 3 else 0))
             inner = tk.Frame(wrap, bg=C_SURFACE)
             inner.pack(fill="both", expand=True, padx=1, pady=1)
-            tk.Frame(inner, bg=accent, height=3).pack(fill="x")
-            content = tk.Frame(inner, bg=C_SURFACE, padx=12, pady=6)
+            tk.Frame(inner, bg=accent, height=2).pack(fill="x")
+            content = tk.Frame(inner, bg=C_SURFACE, padx=10, pady=4)
             content.pack(fill="both", expand=True)
             tk.Label(content, text=title, bg=C_SURFACE, fg=C_MUTED, font=("Segoe UI", 7, "bold")).pack(anchor="w")
-            tk.Label(content, textvariable=val_var, bg=C_SURFACE, fg=C_TEXT, font=("Segoe UI", 16, "bold")).pack(anchor="w")
-            tk.Label(content, textvariable=sub_var, bg=C_SURFACE, fg=accent, font=("Segoe UI", 8, "bold")).pack(anchor="w")
+            tk.Label(content, textvariable=val_var, bg=C_SURFACE, fg=C_TEXT, font=("Segoe UI", 13, "bold")).pack(anchor="w")
+            tk.Label(content, textvariable=sub_var, bg=C_SURFACE, fg=accent, font=("Segoe UI", 7, "bold")).pack(anchor="w")
 
-        # Row C: Two Equal Side-by-Side Narration Cards (Cash-only Yesterday vs Phone Pay)
+        # Row C: Two Equal Side-by-Side Narration Cards (compact + scrollbar safety)
         nar_row = tk.Frame(main, bg=C_BG)
-        nar_row.pack(fill="x", pady=(0, 8))
+        nar_row.pack(fill="x", pady=(0, 5))
         nar_row.columnconfigure(0, weight=11, uniform="nar")
         nar_row.columnconfigure(1, weight=9, uniform="nar")
 
         # Left Card: Cash / Bank Deposit Section (includes Yesterday Cash & Receipt No.)
-        cash_card = _make_card(nar_row, pad=(12, 8))
+        cash_card = _make_card(nar_row, pad=(10, 5))
         cash_card.grid(row=0, column=0, sticky="nsew", padx=(0, 4))
         cb = cash_card.body
 
         c_hdr = tk.Frame(cb, bg=C_SURFACE)
-        c_hdr.pack(fill="x", pady=(0, 5))
-        tk.Label(c_hdr, text="●  CASH / BANK DEPOSIT  (Yesterday Cash Applies Here Only)", bg=C_SURFACE, fg="#059669", font=("Segoe UI", 9, "bold")).pack(side="left")
-        _make_button(c_hdr, "Copy", self._copy_deposit, bg=C_PRIMARY, hover=C_PRIMARY_H, font=("Segoe UI", 8, "bold"), padx=10, pady=2).pack(side="right")
+        c_hdr.pack(fill="x", pady=(0, 3))
+        tk.Label(c_hdr, text="●  CASH / BANK DEPOSIT  (Yesterday Cash Applies Here Only)", bg=C_SURFACE, fg="#059669", font=("Segoe UI", 8, "bold")).pack(side="left")
+        _make_button(c_hdr, "Copy", self._copy_deposit, bg=C_PRIMARY, hover=C_PRIMARY_H, font=("Segoe UI", 7, "bold"), padx=9, pady=1).pack(side="right")
 
         inputs = tk.Frame(cb, bg=C_SURFACE)
-        inputs.pack(fill="x", pady=(0, 4))
-        tk.Label(inputs, text="Bank:", bg=C_SURFACE, fg=C_MUTED, font=("Segoe UI", 8, "bold")).pack(side="left", padx=(0, 4))
-        tk.Entry(inputs, textvariable=self.bank_var, width=13, bg="#F8FAFC", relief="solid", bd=1, font=("Segoe UI", 9)).pack(side="left", padx=(0, 10), ipady=2)
+        inputs.pack(fill="x", pady=(0, 3))
+        tk.Label(inputs, text="Bank:", bg=C_SURFACE, fg=C_MUTED, font=("Segoe UI", 8, "bold")).pack(side="left", padx=(0, 3))
+        tk.Entry(inputs, textvariable=self.bank_var, width=12, bg="#F8FAFC", relief="solid", bd=1, font=("Segoe UI", 8)).pack(side="left", padx=(0, 8), ipady=1)
 
-        tk.Label(inputs, text="Yesterday Cash:", bg=C_SURFACE, fg=C_MUTED, font=("Segoe UI", 8, "bold")).pack(side="left", padx=(0, 4))
-        tk.Entry(inputs, textvariable=self.yesterday_cash_var, width=10, bg="#FFFBEB", relief="solid", bd=1, font=("Segoe UI", 9, "bold")).pack(side="left", padx=(0, 10), ipady=2)
+        tk.Label(inputs, text="Yesterday Cash:", bg=C_SURFACE, fg=C_MUTED, font=("Segoe UI", 8, "bold")).pack(side="left", padx=(0, 3))
+        tk.Entry(inputs, textvariable=self.yesterday_cash_var, width=9, bg="#FFFBEB", relief="solid", bd=1, font=("Segoe UI", 8, "bold")).pack(side="left", padx=(0, 8), ipady=1)
 
-        tk.Label(inputs, text="Yesterday Rcpt:", bg=C_SURFACE, fg=C_MUTED, font=("Segoe UI", 8, "bold")).pack(side="left", padx=(0, 4))
-        tk.Entry(inputs, textvariable=self.yesterday_rcpt_var, bg="#FFFBEB", relief="solid", bd=1, font=("Segoe UI", 9)).pack(side="left", fill="x", expand=True, ipady=2)
+        tk.Label(inputs, text="Yesterday Rcpt:", bg=C_SURFACE, fg=C_MUTED, font=("Segoe UI", 8, "bold")).pack(side="left", padx=(0, 3))
+        tk.Entry(inputs, textvariable=self.yesterday_rcpt_var, bg="#FFFBEB", relief="solid", bd=1, font=("Segoe UI", 8)).pack(side="left", fill="x", expand=True, ipady=1)
 
-        tk.Label(cb, textvariable=self.cash_calc_var, bg=C_SURFACE, fg="#047857", font=("Segoe UI", 8, "bold"), anchor="w").pack(fill="x", pady=(0, 3))
+        tk.Label(cb, textvariable=self.cash_calc_var, bg=C_SURFACE, fg="#047857", font=("Segoe UI", 7, "bold"), anchor="w").pack(fill="x", pady=(0, 2))
+        dep_tframe = tk.Frame(cb, bg=C_SOFT_GREEN, bd=1, relief="solid")
+        dep_tframe.pack(fill="x", expand=True)
         self.txt_deposit = tk.Text(
-            cb,
+            dep_tframe,
             height=3,
             wrap="word",
             bg=C_SOFT_GREEN,
             fg=C_TEXT,
-            font=("Consolas", 9, "bold"),
-            relief="solid",
-            bd=1,
+            font=("Consolas", 8, "bold"),
+            relief="flat",
             highlightthickness=0,
-            padx=7,
-            pady=4,
+            padx=6,
+            pady=2,
         )
-        self.txt_deposit.pack(fill="x", expand=True)
+        dep_vsb = ttk.Scrollbar(dep_tframe, orient="vertical", command=self.txt_deposit.yview)
+        self.txt_deposit.configure(yscrollcommand=dep_vsb.set)
+        self.txt_deposit.pack(side="left", fill="both", expand=True)
+        dep_vsb.pack(side="right", fill="y")
 
         # Right Card: Phone Pay Collection Section
-        ph_card = _make_card(nar_row, pad=(12, 8))
+        ph_card = _make_card(nar_row, pad=(10, 5))
         ph_card.grid(row=0, column=1, sticky="nsew", padx=(4, 0))
         pb = ph_card.body
 
         p_hdr = tk.Frame(pb, bg=C_SURFACE)
-        p_hdr.pack(fill="x", pady=(0, 5))
-        tk.Label(p_hdr, text="●  PHONE PAY COLLECTION  (Today Only)", bg=C_SURFACE, fg="#6D28D9", font=("Segoe UI", 9, "bold")).pack(side="left")
-        _make_button(p_hdr, "Copy", self._copy_phonepe, bg=C_INDIGO, hover="#4338CA", font=("Segoe UI", 8, "bold"), padx=10, pady=2).pack(side="right")
+        p_hdr.pack(fill="x", pady=(0, 3))
+        tk.Label(p_hdr, text="●  PHONE PAY COLLECTION  (Today Only)", bg=C_SURFACE, fg="#6D28D9", font=("Segoe UI", 8, "bold")).pack(side="left")
+        _make_button(p_hdr, "Copy", self._copy_phonepe, bg=C_INDIGO, hover="#4338CA", font=("Segoe UI", 7, "bold"), padx=9, pady=1).pack(side="right")
 
-        tk.Label(pb, textvariable=self.phone_calc_var, bg=C_SURFACE, fg="#6D28D9", font=("Segoe UI", 8, "bold"), anchor="w").pack(fill="x", pady=(0, 3))
+        tk.Label(pb, textvariable=self.phone_calc_var, bg=C_SURFACE, fg="#6D28D9", font=("Segoe UI", 7, "bold"), anchor="w").pack(fill="x", pady=(0, 2))
+        ph_tframe = tk.Frame(pb, bg=C_SOFT_VIOLET, bd=1, relief="solid")
+        ph_tframe.pack(fill="both", expand=True)
         self.txt_phonepe = tk.Text(
-            pb,
+            ph_tframe,
             height=4,
             wrap="word",
             bg=C_SOFT_VIOLET,
             fg=C_TEXT,
-            font=("Consolas", 9, "bold"),
-            relief="solid",
-            bd=1,
+            font=("Consolas", 8, "bold"),
+            relief="flat",
             highlightthickness=0,
-            padx=7,
-            pady=4,
+            padx=6,
+            pady=2,
         )
-        self.txt_phonepe.pack(fill="both", expand=True)
+        ph_vsb = ttk.Scrollbar(ph_tframe, orient="vertical", command=self.txt_phonepe.yview)
+        self.txt_phonepe.configure(yscrollcommand=ph_vsb.set)
+        self.txt_phonepe.pack(side="left", fill="both", expand=True)
+        ph_vsb.pack(side="right", fill="y")
 
         # Row D: Expanding Bottom Workspace (Left = Denomination Grid, Right = Live Reconciliation)
         work = tk.Frame(main, bg=C_BG)
         work.pack(fill="both", expand=True)
         work.columnconfigure(0, weight=7)
-        work.columnconfigure(1, weight=3, minsize=290)
+        work.columnconfigure(1, weight=3, minsize=270)
         work.rowconfigure(0, weight=1)
 
-        # Left Panel: Full-width Denomination Tally Card
-        denom_card = _make_card(work, pad=(10, 8))
+        # Left Panel: Full-width Denomination Tally Card (ALL rows fit + scrollbar fallback!)
+        denom_card = _make_card(work, pad=(8, 5))
         denom_card.grid(row=0, column=0, sticky="nsew", padx=(0, 4))
         db = denom_card.body
 
         d_hdr = tk.Frame(db, bg=C_SURFACE)
-        d_hdr.pack(fill="x", pady=(0, 6))
-        tk.Label(d_hdr, text="CASH DENOMINATION TALLY", bg=C_SURFACE, fg=C_TEXT, font=("Segoe UI", 9, "bold")).pack(side="left")
-        tk.Label(d_hdr, text="  •  Press Enter to move down note column  •  Optional (can also fill in Excel)", bg=C_SURFACE, fg=C_MUTED, font=("Segoe UI", 8)).pack(side="left")
+        d_hdr.pack(fill="x", pady=(0, 3))
+        tk.Label(d_hdr, text="CASH DENOMINATION TALLY", bg=C_SURFACE, fg=C_TEXT, font=("Segoe UI", 8, "bold")).pack(side="left")
+        tk.Label(d_hdr, text="  •  Enter/Arrows move down  •  Optional (can fill in Excel)", bg=C_SURFACE, fg=C_MUTED, font=("Segoe UI", 7)).pack(side="left")
 
         grid_wrap = tk.Frame(db, bg=C_SURFACE)
         grid_wrap.pack(fill="both", expand=True)
         self.denom_canvas = tk.Canvas(grid_wrap, bg=C_SURFACE, highlightthickness=0)
+        self.denom_vsb = ttk.Scrollbar(grid_wrap, orient="vertical", command=self.denom_canvas.yview)
         self.denom_hsb = ttk.Scrollbar(grid_wrap, orient="horizontal", command=self.denom_canvas.xview)
         self.denom_inner = tk.Frame(self.denom_canvas, bg=C_SURFACE)
         self.denom_inner.bind("<Configure>", lambda _e: self.denom_canvas.configure(scrollregion=self.denom_canvas.bbox("all")))
         self._canvas_win = self.denom_canvas.create_window((0, 0), window=self.denom_inner, anchor="nw")
-        self.denom_canvas.configure(xscrollcommand=self.denom_hsb.set)
-        self.denom_canvas.pack(side="top", fill="both", expand=True)
+        self.denom_canvas.configure(xscrollcommand=self.denom_hsb.set, yscrollcommand=self.denom_vsb.set)
+        self.denom_vsb.pack(side="right", fill="y")
         self.denom_hsb.pack(side="bottom", fill="x")
+        self.denom_canvas.pack(side="left", fill="both", expand=True)
+        self.denom_canvas.bind("<MouseWheel>", lambda e: self.denom_canvas.yview_scroll(int(-1 * (e.delta / 120)), "units"))
 
         tk.Label(
             self.denom_inner,
@@ -616,12 +892,39 @@ class DailyDepositApp(tk.Tk):
         threading.Thread(target=worker, daemon=True).start()
 
     def _on_loaded(self, parsed: ParsedReport) -> None:
+        self.raw_report = parsed
+        dates = parsed.recovery_dates
+        combo_vals = ["All Dates"] + dates if len(dates) > 1 else (dates or ["All Dates"])
+        self.date_combo.configure(values=combo_vals)
+        self.date_filter_var.set("All Dates" if len(dates) > 1 else (dates[0] if dates else "All Dates"))
+        self._apply_date_view()
+
+    def _on_date_filter_changed(self) -> None:
+        if not self.raw_report:
+            return
+        self._apply_date_view()
+
+    def _apply_date_view(self) -> None:
+        if not self.raw_report:
+            return
+        dv = self.date_filter_var.get()
+        if dv and dv != "All Dates" and dv in self.raw_report.recovery_dates:
+            parsed = self.raw_report.filter_by_date(dv)
+            d_label = dv
+            d_sub = f"{parsed.branch_name}  •  {len(parsed.co_names)} COs  •  {len(parsed.records)} rows"
+        else:
+            parsed = self.raw_report
+            dates = parsed.recovery_dates
+            d_label = parsed.from_date or "—"
+            d_note = f"{len(dates)} dates" if len(dates) > 1 else "1 date"
+            d_sub = f"{parsed.branch_name}  •  {d_note}  •  {len(parsed.records)} rows"
+
         self.report = parsed
-        self.bank_var.set(f"MGB {parsed.branch_name}" if parsed.branch_name else "MGB BEED")
+        self.bank_var.set(self.cfg.get("default_bank") or (f"MGB {parsed.branch_name}" if parsed.branch_name else "MGB BEED"))
 
         # Update KPI tiles
-        self.kpi_date_var.set(parsed.from_date or "—")
-        self.kpi_date_sub.set(f"{parsed.branch_name}  •  {len(parsed.co_names)} COs  •  {len(parsed.records)} rows")
+        self.kpi_date_var.set(d_label)
+        self.kpi_date_sub.set(d_sub)
         self.kpi_cash_var.set(_fmt_money(parsed.cash_total))
         self.kpi_cash_sub.set(f"{len(parsed.cash_receipts)} unique cash receipt(s)")
         self.kpi_phone_var.set(_fmt_money(parsed.phonepe_total))
@@ -629,11 +932,48 @@ class DailyDepositApp(tk.Tk):
 
         self._build_denom_grid()
         self._refresh_narrations()
-        self.status_var.set(f"Loaded {Path(parsed.source_path).name}  •  {len(parsed.records)} records  •  Grand Total {_fmt_money(parsed.cash_total + parsed.phonepe_total)}")
+        self.status_var.set(
+            f"Loaded {Path(parsed.source_path).name} [{dv}]  •  {len(parsed.records)} records  •  Grand Total {_fmt_money(parsed.cash_total + parsed.phonepe_total)}"
+        )
 
     # ------------------------------------------------------------------
     # Dynamic Denomination Grid & Live Reconciliation Bars
     # ------------------------------------------------------------------
+
+    def _open_settings(self) -> None:
+        StaffSettingsDialog(self)
+
+    def _active_staff_columns(self) -> list[tuple[str, str, float]]:
+        """Return ordered list of (display_label, key, expected_cash) honoring saved Settings."""
+        aliases: dict[str, str] = self.cfg.get("staff_aliases", {})
+        hidden: set[str] = set(self.cfg.get("hidden_staff", []))
+        custom: list[dict[str, str]] = self.cfg.get("custom_staff", [])
+        order: list[str] = self.cfg.get("staff_order", [])
+
+        available: dict[str, tuple[str, float]] = {}
+        if self.report:
+            for co in self.report.co_names:
+                if co in hidden:
+                    continue
+                disp = aliases.get(co) or short_co_label(co)
+                available[co] = (disp, self.report.co_cash_total(co))
+        for item in custom:
+            k = item.get("key", "")
+            if k:
+                disp = aliases.get(k) or item.get("name", "Staff")
+                available[k] = (disp, 0.0)
+
+        result: list[tuple[str, str, float]] = []
+        seen: set[str] = set()
+        for k in order:
+            if k in available and k not in seen:
+                d, e = available[k]
+                result.append((d, k, e))
+                seen.add(k)
+        for k, (d, e) in available.items():
+            if k not in seen:
+                result.append((d, k, e))
+        return result
 
     def _build_denom_grid(self) -> None:
         for w in self.denom_inner.winfo_children():
@@ -654,15 +994,16 @@ class DailyDepositApp(tk.Tk):
             return
 
         y_cash = _parse_float(self.yesterday_cash_var.get())
+        staff_cols = self._active_staff_columns()
         co_list = [
             (
-                short_co_label(co),
-                co,
-                self.report.co_cash_total(co),
-                "#FACC15" if i == len(self.report.co_names) - 1 else "#0EA5E9",
+                label,
+                key,
+                expected,
+                "#FACC15" if i == len(staff_cols) - 1 else "#0EA5E9",
                 "#0F172A",
             )
-            for i, co in enumerate(self.report.co_names)
+            for i, (label, key, expected) in enumerate(staff_cols)
         ]
         co_list.append(("Yesterday", "Yesterday", y_cash, "#FDE047", "#0F172A"))
 
@@ -679,8 +1020,8 @@ class DailyDepositApp(tk.Tk):
                 text=label,
                 bg=hdr_bg,
                 fg=hdr_fg,
-                font=("Segoe UI", 9, "bold"),
-                pady=4,
+                font=("Segoe UI", 8, "bold"),
+                pady=2,
                 bd=1,
                 relief="solid",
             ).grid(row=0, column=base_c, columnspan=3, sticky="ew")
@@ -701,10 +1042,10 @@ class DailyDepositApp(tk.Tk):
                     text=str(denom),
                     bg=row_bg,
                     fg=C_MUTED,
-                    font=("Segoe UI", 9, "bold"),
+                    font=("Segoe UI", 8, "bold"),
                     width=5,
                     anchor="e",
-                    padx=4,
+                    padx=3,
                     bd=1,
                     relief="solid",
                 ).grid(row=row, column=base_c, sticky="nsew")
@@ -717,14 +1058,14 @@ class DailyDepositApp(tk.Tk):
                     textvariable=sv,
                     width=6,
                     justify="center",
-                    font=("Segoe UI", 9, "bold"),
+                    font=("Segoe UI", 8, "bold"),
                     bg="#FFFFFF",
                     fg=C_TEXT,
                     relief="solid",
                     bd=1,
                     highlightthickness=0,
                 )
-                ent.grid(row=row, column=base_c + 1, sticky="nsew", ipady=2)
+                ent.grid(row=row, column=base_c + 1, sticky="nsew", ipady=0)
                 ent.bind("<Return>", lambda _e, k=key, idx=r_i: self._focus_next(k, idx))
                 ent.bind("<Down>", lambda _e, k=key, idx=r_i: self._focus_next(k, idx))
                 ent.bind("<Up>", lambda _e, k=key, idx=r_i: self._focus_prev(k, idx))
@@ -738,7 +1079,7 @@ class DailyDepositApp(tk.Tk):
                     font=("Segoe UI", 8),
                     width=8,
                     anchor="e",
-                    padx=4,
+                    padx=3,
                     bd=1,
                     relief="solid",
                 )
@@ -746,24 +1087,24 @@ class DailyDepositApp(tk.Tk):
                 amap[denom] = al
 
             # TOTAL / Exp / Diff footer rows (compact, ALL visible without clipping!)
-            tk.Label(self.denom_inner, text="TOTAL", bg="#DC2626", fg="#FFFFFF", font=("Segoe UI", 8, "bold"), bd=1, relief="solid", pady=3).grid(
+            tk.Label(self.denom_inner, text="TOTAL", bg="#DC2626", fg="#FFFFFF", font=("Segoe UI", 7, "bold"), bd=1, relief="solid", pady=1).grid(
                 row=10, column=base_c, columnspan=2, sticky="nsew"
             )
-            tl = tk.Label(self.denom_inner, text="0", bg=C_PURPLE, fg="#FFFFFF", font=("Segoe UI", 8, "bold"), anchor="e", padx=4, bd=1, relief="solid")
+            tl = tk.Label(self.denom_inner, text="0", bg=C_PURPLE, fg="#FFFFFF", font=("Segoe UI", 7, "bold"), anchor="e", padx=3, bd=1, relief="solid")
             tl.grid(row=10, column=base_c + 2, sticky="nsew")
             self.col_total_labels[key] = tl
 
-            tk.Label(self.denom_inner, text="Expected", bg="#F1F5F9", fg=C_MUTED, font=("Segoe UI", 8), bd=1, relief="solid", pady=2).grid(
+            tk.Label(self.denom_inner, text="Expected", bg="#F1F5F9", fg=C_MUTED, font=("Segoe UI", 7), bd=1, relief="solid", pady=1).grid(
                 row=11, column=base_c, columnspan=2, sticky="nsew"
             )
-            tk.Label(self.denom_inner, text=_fmt_money(expected), bg="#F1F5F9", fg=C_TEXT, font=("Segoe UI", 8, "bold"), anchor="e", padx=4, bd=1, relief="solid").grid(
+            tk.Label(self.denom_inner, text=_fmt_money(expected), bg="#F1F5F9", fg=C_TEXT, font=("Segoe UI", 7, "bold"), anchor="e", padx=3, bd=1, relief="solid").grid(
                 row=11, column=base_c + 2, sticky="nsew"
             )
 
-            tk.Label(self.denom_inner, text="Diff", bg="#FFFFFF", fg=C_MUTED, font=("Segoe UI", 8), bd=1, relief="solid", pady=2).grid(
+            tk.Label(self.denom_inner, text="Diff", bg="#FFFFFF", fg=C_MUTED, font=("Segoe UI", 7), bd=1, relief="solid", pady=1).grid(
                 row=12, column=base_c, columnspan=2, sticky="nsew"
             )
-            dl = tk.Label(self.denom_inner, text="0", bg="#FFFFFF", fg=C_RED, font=("Segoe UI", 8, "bold"), anchor="e", padx=4, bd=1, relief="solid")
+            dl = tk.Label(self.denom_inner, text="0", bg="#FFFFFF", fg=C_RED, font=("Segoe UI", 7, "bold"), anchor="e", padx=3, bd=1, relief="solid")
             dl.grid(row=12, column=base_c + 2, sticky="nsew")
             self.col_diff_labels[key] = dl
 
@@ -782,28 +1123,28 @@ class DailyDepositApp(tk.Tk):
 
         # Final Grand TOTAL Denomination Column
         t_base = len(co_list) * 4
-        tk.Frame(self.denom_inner, bg=C_SURFACE, width=10).grid(row=0, column=t_base - 1, rowspan=13)
-        tk.Label(self.denom_inner, text="GRAND TOTAL", bg="#DC2626", fg="#FFFFFF", font=("Segoe UI", 9, "bold"), pady=4, bd=1, relief="solid").grid(
+        tk.Frame(self.denom_inner, bg=C_SURFACE, width=8).grid(row=0, column=t_base - 1, rowspan=13)
+        tk.Label(self.denom_inner, text="GRAND TOTAL", bg="#DC2626", fg="#FFFFFF", font=("Segoe UI", 8, "bold"), pady=2, bd=1, relief="solid").grid(
             row=0, column=t_base, columnspan=3, sticky="ew"
         )
         for r_i, denom in enumerate(DENOMINATIONS):
             row = r_i + 1
-            tk.Label(self.denom_inner, text=str(denom), bg="#FFF7ED", fg=C_TEXT, font=("Segoe UI", 9, "bold"), width=5, anchor="e", padx=4, bd=1, relief="solid").grid(
+            tk.Label(self.denom_inner, text=str(denom), bg="#FFF7ED", fg=C_TEXT, font=("Segoe UI", 8, "bold"), width=5, anchor="e", padx=3, bd=1, relief="solid").grid(
                 row=row, column=t_base, sticky="nsew"
             )
-            lc = tk.Label(self.denom_inner, text="0", bg="#FFF7ED", fg=C_TEXT, font=("Segoe UI", 9, "bold"), width=6, bd=1, relief="solid")
+            lc = tk.Label(self.denom_inner, text="0", bg="#FFF7ED", fg=C_TEXT, font=("Segoe UI", 8, "bold"), width=5, bd=1, relief="solid")
             lc.grid(row=row, column=t_base + 1, sticky="nsew")
-            la = tk.Label(self.denom_inner, text="0", bg="#FFF7ED", fg=C_TEXT, font=("Segoe UI", 9, "bold"), width=10, anchor="e", padx=4, bd=1, relief="solid")
+            la = tk.Label(self.denom_inner, text="0", bg="#FFF7ED", fg=C_TEXT, font=("Segoe UI", 8, "bold"), width=9, anchor="e", padx=3, bd=1, relief="solid")
             la.grid(row=row, column=t_base + 2, sticky="nsew")
             self.row_total_labels[denom] = (lc, la)
 
-        tk.Label(self.denom_inner, text="TOTAL", bg="#DC2626", fg="#FFFFFF", font=("Segoe UI", 8, "bold"), bd=1, relief="solid", pady=3).grid(
+        tk.Label(self.denom_inner, text="TOTAL", bg="#DC2626", fg="#FFFFFF", font=("Segoe UI", 7, "bold"), bd=1, relief="solid", pady=1).grid(
             row=10, column=t_base, columnspan=2, sticky="nsew"
         )
-        self.grand_total_lbl = tk.Label(self.denom_inner, text="0", bg=C_PURPLE, fg="#FFFFFF", font=("Segoe UI", 9, "bold"), anchor="e", padx=4, bd=1, relief="solid")
+        self.grand_total_lbl = tk.Label(self.denom_inner, text="0", bg=C_PURPLE, fg="#FFFFFF", font=("Segoe UI", 8, "bold"), anchor="e", padx=3, bd=1, relief="solid")
         self.grand_total_lbl.grid(row=10, column=t_base + 2, sticky="nsew")
 
-        tk.Label(self.denom_inner, text="Exp. Deposit", bg="#F1F5F9", fg=C_MUTED, font=("Segoe UI", 8), bd=1, relief="solid", pady=2).grid(
+        tk.Label(self.denom_inner, text="Exp. Deposit", bg="#F1F5F9", fg=C_MUTED, font=("Segoe UI", 7), bd=1, relief="solid", pady=1).grid(
             row=11, column=t_base, columnspan=2, sticky="nsew"
         )
         self.grand_exp_lbl = tk.Label(
@@ -811,18 +1152,18 @@ class DailyDepositApp(tk.Tk):
             text=_fmt_money(self.report.cash_total + y_cash),
             bg="#F1F5F9",
             fg=C_TEXT,
-            font=("Segoe UI", 8, "bold"),
+            font=("Segoe UI", 7, "bold"),
             anchor="e",
-            padx=4,
+            padx=3,
             bd=1,
             relief="solid",
         )
         self.grand_exp_lbl.grid(row=11, column=t_base + 2, sticky="nsew")
 
-        tk.Label(self.denom_inner, text="Diff (+/-)", bg="#FFFFFF", fg=C_MUTED, font=("Segoe UI", 8), bd=1, relief="solid", pady=2).grid(
+        tk.Label(self.denom_inner, text="Diff (+/-)", bg="#FFFFFF", fg=C_MUTED, font=("Segoe UI", 7), bd=1, relief="solid", pady=1).grid(
             row=12, column=t_base, columnspan=2, sticky="nsew"
         )
-        self.grand_diff_lbl = tk.Label(self.denom_inner, text="0", bg="#FFFFFF", fg=C_RED, font=("Segoe UI", 8, "bold"), anchor="e", padx=4, bd=1, relief="solid")
+        self.grand_diff_lbl = tk.Label(self.denom_inner, text="0", bg="#FFFFFF", fg=C_RED, font=("Segoe UI", 7, "bold"), anchor="e", padx=3, bd=1, relief="solid")
         self.grand_diff_lbl.grid(row=12, column=t_base + 2, sticky="nsew")
 
         # Tip inside Reconciliation panel
@@ -1002,6 +1343,7 @@ class DailyDepositApp(tk.Tk):
             yesterday_cash=_parse_float(self.yesterday_cash_var.get()),
             yesterday_receipts=self.yesterday_rcpt_var.get().strip(),
             denominations=self._collect_denominations(),
+            staff_columns=self._active_staff_columns(),
         )
         try:
             res = generate_deposit_excel(self.report, opts)
@@ -1030,6 +1372,7 @@ class DailyDepositApp(tk.Tk):
             yesterday_cash=_parse_float(self.yesterday_cash_var.get()),
             yesterday_receipts=self.yesterday_rcpt_var.get().strip(),
             denominations=self._collect_denominations(),
+            staff_columns=self._active_staff_columns(),
             filename=Path(path).name,
         )
         try:
